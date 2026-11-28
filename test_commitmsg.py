@@ -1,0 +1,62 @@
+from commitmsg import suggest, parse_diff
+def d(path, new=False, adds=("x = 1",), dels=()):
+    s = f"diff --git a/{path} b/{path}\n"
+    if new: s += "new file mode 100644\n"
+    s += f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n"
+    return s + "".join(f"-{l}\n" for l in dels) + "".join(f"+{l}\n" for l in adds)
+def test_docs(): assert suggest(d("README.md")).startswith("docs")
+def test_test(): assert suggest(d("tests/test_a.py")).startswith("test")
+def test_new_code(): assert suggest(d("app.py", new=True)) == "feat(app): add app.py"
+def test_fix(): assert suggest(d("app.py", adds=("# fix crash",), dels=("old",))).startswith("fix")
+def test_chore(): assert suggest(d(".github/ci.yml")).startswith("chore")
+def test_multi(): assert "2 files" in suggest(d("a.py") + d("b.py"))
+def test_empty(): assert suggest("") == "chore: no changes"
+def test_counts():
+    f = parse_diff(d("a.py", adds=("1", "2"), dels=("3",)))
+    assert f["a.py"]["add"] == 2 and f["a.py"]["del"] == 1
+
+import pytest
+from commitmsg import main
+
+def test_empty_and_garbage():
+    assert suggest("") == "chore: no changes"
+    assert suggest("hello\nworld\n") == "chore: no changes"
+
+def test_removed_line_starting_with_dashes_is_counted():
+    diff = "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1 +1 @@\n--- old comment\n+++ new\n"
+    v = parse_diff(diff)["q.sql"]
+    assert (v["add"], v["del"]) == (1, 1)
+
+def test_quoted_unicode_path():
+    diff = 'diff --git "a/\\303\\251.py" "b/\\303\\251.py"\n@@ -1 +1 @@\n+x\n'
+    assert "\u00e9.py" in suggest(diff)
+
+def test_path_with_spaces():
+    assert "my file.py" in suggest(d("my file.py", new=True))
+
+def test_subject_is_bounded():
+    assert len(suggest(d("a" * 500 + ".py"))) <= 72
+
+def test_binary_file_does_not_crash():
+    out = suggest("diff --git a/i.png b/i.png\nBinary files a/i.png and b/i.png differ\n")
+    assert out.startswith(("feat", "chore", "fix"))
+
+def test_crlf_diff():
+    assert suggest(d("a.py").replace("\n", "\r\n")).startswith(("feat", "fix"))
+
+def test_huge_diff():
+    big = "".join(d(f"f{i}.py") for i in range(3000))
+    assert "3000 files" in suggest(big)
+
+def test_rename():
+    diff = "diff --git a/a.py b/b.py\nsimilarity index 100%\nrename from a.py\nrename to b.py\n"
+    assert "rename" in suggest(diff)
+
+def test_non_string():
+    with pytest.raises(TypeError): suggest(None)
+
+def test_cli_stdin(monkeypatch, capsys):
+    import io, sys
+    monkeypatch.setattr(sys, "stdin", io.StringIO(d("README.md")))
+    assert main([]) == 0
+    assert capsys.readouterr().out.startswith("docs")
