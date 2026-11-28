@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "commitmsg"
+version = "0.1.0"
+description = "Suggest a conventional commit message from a git diff."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+authors = [{ name = "episodely" }]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/episodely/commitmsg"
+Issues = "https://github.com/episodely/commitmsg/issues"
+
+[project.scripts]
+commitmsg = "commitmsg:main"
+
+[tool.setuptools]
+py-modules = ["commitmsg"]
