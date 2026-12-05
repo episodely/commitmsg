@@ -60,3 +60,33 @@ def test_cli_stdin(monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO(d("README.md")))
     assert main([]) == 0
     assert capsys.readouterr().out.startswith("docs")
+
+# --- regression tests for the 0.2.0 hardening pass ---
+
+def test_kind_of_no_false_test_positives():
+    from commitmsg import kind_of
+    for code_file in ("latest.py", "protest.py", "contest.js", "fastest.go", "attest.rb"):
+        assert kind_of(code_file) == "code", code_file
+    for test_file in ("test_a.py", "a_test.py", "a.test.js", "tests/x.py", "test/a.py", "a.tests.js"):
+        assert kind_of(test_file) == "test", test_file
+
+def test_mixed_absolute_and_relative_paths_do_not_crash():
+    diff = ("diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n+x\n"
+            + "diff --git a//etc/notes.py b//etc/notes.py\n--- a//etc/notes.py\n+++ b//etc/notes.py\n@@ -1 +1 @@\n+y\n")
+    msg = suggest(diff)
+    assert "2 files" in msg and len(msg) <= 72
+
+def test_cli_stdin_bytes_with_non_utf8(monkeypatch, capsys):
+    class _FakeStdin:
+        def __init__(self, data): self.buffer = __import__("io").BytesIO(data)
+        def isatty(self): return False
+    raw = d("app.py", adds=("# caf\xe9",)).encode("latin-1")
+    monkeypatch.setattr("sys.stdin", _FakeStdin(raw))
+    assert main([]) == 0
+    assert capsys.readouterr().out != ""
+
+def test_cli_stdin_still_works_with_text_stream(monkeypatch, capsys):
+    import io
+    monkeypatch.setattr("sys.stdin", io.StringIO(d("app.py")))
+    assert main([]) == 0
+    assert capsys.readouterr().out.startswith(("feat", "fix"))
