@@ -42,11 +42,13 @@ def parse_diff(diff):
         elif line.startswith("-") and not line.startswith("---"): files[cur]["del"] += 1
     return files
 
+TEST_NAME = re.compile(r"(^|[._\-])tests?([._\-]|$)")
+
 def kind_of(path):
     p = path.lower()
     base = os.path.basename(p)
     if p.endswith((".md", ".rst", ".txt")) or p.startswith("docs/"): return "docs"
-    if "test" in base or p.startswith(("tests/", "test/")): return "test"
+    if p.startswith(("tests/", "test/")) or TEST_NAME.search(base): return "test"
     if p.startswith(".github/") or base in ("dockerfile", "makefile", ".gitignore") or base.endswith((".yml", ".yaml", ".toml", ".cfg", ".lock", ".json")): return "chore"
     return "code"
 
@@ -65,7 +67,13 @@ def suggest(diff):
     elif any(v["del"] > v["add"] * 2 for v in files.values()) and sum(v["del"] for v in files.values()) > 10: typ = "refactor"
     else: typ = "fix" if re.search(r"\b(fix|bug|error|crash|fail)", diff, re.I) else "feat"
     names = [os.path.splitext(os.path.basename(f))[0] for f in files]
-    scope = names[0] if len(names) == 1 else (os.path.commonpath([os.path.dirname(f) or "." for f in files]).replace(".", "") or "")
+    if len(names) == 1:
+        scope = names[0]
+    else:
+        try:
+            scope = os.path.commonpath([os.path.dirname(f) or "." for f in files]).replace(".", "") or ""
+        except ValueError:
+            scope = ""  # mixed absolute and relative paths
     scope = f"({scope.strip('/')})" if scope.strip("/") else ""
     if len(files) == 1:
         f, v = next(iter(files.items()))
@@ -83,7 +91,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         if not sys.stdin.isatty() and not a.staged:
-            diff = sys.stdin.read()
+            stream = getattr(sys.stdin, "buffer", None)
+            # diffs legitimately contain non-UTF-8 bytes; decode leniently, never crash
+            diff = stream.read().decode("utf-8", "replace") if stream is not None else sys.stdin.read()
         else:
             r = subprocess.run(["git", "diff", "--cached"] if a.staged else ["git", "diff", "HEAD"],
                                capture_output=True, text=True, encoding="utf-8", errors="replace")
