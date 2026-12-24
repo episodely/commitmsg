@@ -90,3 +90,76 @@ def test_cli_stdin_still_works_with_text_stream(monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO(d("app.py")))
     assert main([]) == 0
     assert capsys.readouterr().out.startswith(("feat", "fix"))
+
+# --- diff file argument (0.3.0) ---
+from commitmsg import read_diff_file
+
+def test_read_diff_file(tmp_path):
+    p = tmp_path / "d.diff"
+    p.write_text(d("app.py", new=True), encoding="utf-8")
+    assert read_diff_file(str(p)).startswith("diff --git")
+
+def test_cli_reads_a_diff_file(tmp_path, capsys):
+    p = tmp_path / "d.diff"
+    p.write_text(d("README.md"), encoding="utf-8")
+    assert main([str(p)]) == 0
+    assert capsys.readouterr().out.startswith("docs")
+
+def test_cli_diff_file_with_bom(tmp_path, capsys):
+    p = tmp_path / "d.diff"
+    p.write_bytes(b"\xef\xbb\xbf" + d("app.py", new=True).encode("utf-8"))
+    assert main([str(p)]) == 0
+    assert capsys.readouterr().out.startswith("feat")
+
+def test_cli_diff_file_with_non_utf8_bytes(tmp_path, capsys):
+    p = tmp_path / "d.diff"
+    p.write_bytes(d("app.py", adds=("# caf\xe9",)).encode("latin-1"))
+    assert main([str(p)]) == 0
+    assert capsys.readouterr().out.startswith(("feat", "fix"))
+
+def test_cli_diff_file_crlf(tmp_path, capsys):
+    p = tmp_path / "d.diff"
+    p.write_text(d("app.py").replace("\n", "\r\n"), encoding="utf-8")
+    assert main([str(p)]) == 0
+    assert capsys.readouterr().out.startswith(("feat", "fix"))
+
+def test_cli_missing_diff_file_is_clean(tmp_path, capsys):
+    rc = main([str(tmp_path / "nope.diff")])
+    err = capsys.readouterr().err
+    assert rc == 2 and "no such file" in err and err.startswith("commitmsg: ") and "Traceback" not in err
+
+def test_cli_directory_is_clean(tmp_path, capsys):
+    rc = main([str(tmp_path)])
+    err = capsys.readouterr().err
+    assert rc == 2 and "is a directory" in err and "Traceback" not in err
+
+def test_cli_file_and_staged_conflict(tmp_path, capsys):
+    p = tmp_path / "d.diff"
+    p.write_text(d("app.py"), encoding="utf-8")
+    rc = main([str(p), "--staged"])
+    err = capsys.readouterr().err
+    assert rc == 2 and "--staged cannot be combined" in err
+
+def test_cli_file_wins_over_piped_stdin(tmp_path, monkeypatch, capsys):
+    import io
+    p = tmp_path / "d.diff"
+    p.write_text(d("README.md"), encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", io.StringIO(d("app.py")))
+    assert main([str(p)]) == 0
+    assert capsys.readouterr().out.startswith("docs")
+
+def test_cli_git_missing_is_clean(monkeypatch, capsys):
+    class _Tty:
+        def isatty(self): return True
+    monkeypatch.setattr("sys.stdin", _Tty())
+    def boom(*a, **k): raise FileNotFoundError(2, "No such file or directory", "git")
+    monkeypatch.setattr("commitmsg.subprocess.run", boom)
+    rc = main([])
+    err = capsys.readouterr().err
+    assert rc == 2 and "git is not installed" in err and "Traceback" not in err
+
+def test_cli_help_lists_file_argument(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--help"])
+    assert e.value.code == 0
+    assert "diff file to read" in capsys.readouterr().out
