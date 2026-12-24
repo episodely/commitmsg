@@ -85,25 +85,56 @@ def suggest(diff):
     msg = f"{typ}{scope}: {subject}"
     return msg if len(msg) <= 72 else msg[:71].rstrip() + "\u2026"
 
+def read_diff_file(path):
+    """Read a saved diff as text, or raise ValueError with a message safe to print."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except FileNotFoundError:
+        raise ValueError(f"no such file: {path}")
+    except IsADirectoryError:
+        raise ValueError(f"is a directory: {path}")
+    except PermissionError:
+        raise ValueError(f"permission denied: {path}")
+    except OSError as exc:
+        raise ValueError(f"could not read {path}: {exc.strerror or exc}")
+    # diffs legitimately contain non-UTF-8 bytes: decode leniently, never crash
+    return data.decode("utf-8-sig", "replace")
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="commitmsg")
+    ap = argparse.ArgumentParser(prog="commitmsg", description="Suggest a conventional commit message from a git diff.")
+    ap.add_argument("file", nargs="?", help="diff file to read (default: stdin, or the working tree on a terminal)")
     ap.add_argument("--staged", action="store_true", help="use staged changes (default: stdin or working tree)")
     a = ap.parse_args(argv)
-    try:
-        if not sys.stdin.isatty() and not a.staged:
-            stream = getattr(sys.stdin, "buffer", None)
-            # diffs legitimately contain non-UTF-8 bytes; decode leniently, never crash
-            diff = stream.read().decode("utf-8", "replace") if stream is not None else sys.stdin.read()
-        else:
-            r = subprocess.run(["git", "diff", "--cached"] if a.staged else ["git", "diff", "HEAD"],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if r.returncode != 0:
-                print(f"error: git diff failed: {r.stderr.strip()[:200]}", file=sys.stderr)
-                return 1
-            diff = r.stdout
-    except (OSError, UnicodeDecodeError) as e:
-        print(f"error: cannot read diff: {e}", file=sys.stderr)
-        return 1
+    if a.file and a.staged:
+        print("commitmsg: --staged cannot be combined with a diff file", file=sys.stderr)
+        return 2
+    if a.file:
+        try:
+            diff = read_diff_file(a.file)
+        except ValueError as exc:
+            print(f"commitmsg: {exc}", file=sys.stderr)
+            return 2
+    else:
+        try:
+            if not sys.stdin.isatty():
+                stream = getattr(sys.stdin, "buffer", None)
+                diff = stream.read().decode("utf-8", "replace") if stream is not None else sys.stdin.read()
+            else:
+                try:
+                    r = subprocess.run(["git", "diff", "--cached"] if a.staged else ["git", "diff", "HEAD"],
+                                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+                except FileNotFoundError:
+                    print("commitmsg: git is not installed or not on PATH", file=sys.stderr)
+                    return 2
+                if r.returncode != 0:
+                    print(f"commitmsg: git diff failed: {r.stderr.strip()[:200]}", file=sys.stderr)
+                    return 1
+                diff = r.stdout
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"commitmsg: cannot read diff: {e}", file=sys.stderr)
+            return 2
     print(suggest(diff))
     return 0
 
